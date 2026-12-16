@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050507">
+<title>Will you</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300;1,400&family=Vazirmatn:wght@200;300&display=swap" rel="stylesheet">
+<style>
+  :root{ --gold:#f3d9a4; --ink:#efe9dd; --dim:rgba(239,233,221,.38); }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#050507;color:var(--ink);overflow:hidden;
+    -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+  canvas#stage{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  canvas#stage.drag{cursor:grabbing}
+  .vignette{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 46%,transparent 38%,rgba(0,0,0,.55) 100%)}
+  .ui{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;
+    justify-content:space-between;align-items:center;
+    padding:max(5.5vh,env(safe-area-inset-top)) 6vw max(6vh,env(safe-area-inset-bottom));
+    font-family:"Cormorant Garamond","Vazirmatn","Playfair Display",Georgia,"Times New Roman",serif}
+  .title{font-weight:400;text-transform:uppercase;letter-spacing:.62em;margin-right:-.62em;
+    font-size:clamp(14px,2.1vw,24px);color:var(--ink);opacity:0;transform:translateY(-6px);text-shadow:0 0 14px rgba(239,233,221,.35);
+    transition:opacity 2.4s ease,transform 2.4s ease;text-align:center}
+  .title.on{opacity:.86;transform:none}
+  .line{font-style:italic;font-weight:300;font-size:clamp(30px,5.6vw,64px);line-height:1.15;
+    color:var(--gold);min-height:1.2em;text-align:center;letter-spacing:.02em;
+    text-shadow:0 0 18px rgba(243,217,164,.35),0 0 60px rgba(243,217,164,.18)}
+  .line .caret{display:inline-block;width:.06em;height:.82em;margin-left:.08em;vertical-align:-.06em;
+    background:var(--gold);opacity:.85;animation:blink 1.05s steps(1) infinite}
+  .line.done .caret{animation:none;opacity:0;transition:opacity 1.2s}
+  .note{font-size:clamp(13px,1.5vw,18px);letter-spacing:.16em;color:var(--dim);margin-top:1.1vh;
+    opacity:0;transition:opacity 2s ease;text-align:center}
+  .note.on{opacity:1}
+  .bottom{display:flex;flex-direction:column;align-items:center}
+  @keyframes blink{50%{opacity:0}}
+  .credit{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));
+    font:10px/1.4 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;color:rgba(239,233,221,.22);
+    pointer-events:none;text-transform:uppercase}
+  .ctl{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));
+    display:flex;gap:6px;opacity:0;transition:opacity .5s}
+  body.moved .ctl{opacity:.9}
+  .ctl button{pointer-events:auto;width:34px;height:34px;border-radius:50%;border:1px solid rgba(239,233,221,.18);
+    background:rgba(10,10,14,.55);color:var(--ink);font-size:14px;cursor:pointer;backdrop-filter:blur(6px);
+    transition:border-color .3s,background .3s}
+  .ctl button:hover{border-color:rgba(243,217,164,.7);background:rgba(30,26,20,.7)}
+  .hint{position:fixed;left:0;right:0;bottom:max(2.2vh,10px);text-align:center;pointer-events:none;
+    font:10px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.3em;color:rgba(239,233,221,.0);
+    text-transform:uppercase;transition:color 2s}
+  .hint.on{color:rgba(239,233,221,.25)}
+  noscript{position:fixed;inset:0;display:grid;place-items:center;font-family:sans-serif}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="A diamond ring drawn entirely out of letters, slowly turning" role="img"></canvas>
+<div class="vignette"></div>
+
+<div class="ui">
+  <div class="title" id="title" dir="auto"></div>
+  <div class="bottom">
+    <div class="line" id="line" dir="auto"></div>
+    <div class="note" id="note" dir="auto"></div>
+  </div>
+</div>
+<div class="hint" id="hint">drag to turn</div>
+<div class="credit" id="credit">ASCII ring &middot; inspired by JIN2 &middot; @jin_22ee</div>
+<div class="ctl">
+  <button id="bReplay" title="Replay (R)" aria-label="Replay">&#8635;</button>
+  <button id="bPause"  title="Pause (Space)" aria-label="Pause">&#10074;&#10074;</button>
+  <button id="bFull"   title="Fullscreen (F)" aria-label="Fullscreen">&#9974;</button>
+</div>
+<noscript>Please enable JavaScript to see the ring.</noscript>
+
+<script>
+(() => {
+'use strict';
+
+/* ======================================================================
+   EDIT ME — the words that appear with the ring.
+   You can also override them in the address bar:
+     your-file.html?title=Will%20you&line=marry%20me%3F&note=with%20love
+   ====================================================================== */
+const CONFIG = {
+  title: 'Will you',      // small line at the top
+  line:  'be mine?',      // typed out under the ring
+  note:  '',              // optional tiny signature, e.g. 'with all my love'
+  credit: true            // small credit line at the bottom-left
+};
+const QS = new URLSearchParams(location.search);
+for (const k of ['title','line','note']) if (QS.has(k)) CONFIG[k] = QS.get(k);
+if (QS.get('credit') === '0') CONFIG.credit = false;
+
+/* ----------------------------- timeline ----------------------------- */
+const T_DRAW0 = 0.9, T_DRAW1 = 6.9;    // the light draws the ring
+const T_BURST = 7.05;                  // ring of light
+const T_TEXT  = 7.9;                   // words appear
+
+/* ----------------------------- helpers ------------------------------ */
+const TAU = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const hash = (n) => { n = Math.imul(n ^ (n >>> 15), 2246822519); n = Math.imul(n ^ (n >>> 13), 3266489917); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+const rng = (seed) => { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; };
+
+/* --------------------------- the ring (3D) --------------------------- */
+// object space: band lies in the XY plane, stone sits on top (+Y)
+const R_BAND = 0.55, TUBE = 0.068;
+const GY = 0.852, TY = 0.950, CY = 0.612, GR = 0.282;   // girdle, table, culet heights, girdle radius
+
+// four prongs (capsules)
+const PRA = [], PRB = [], PR_R = 0.021;
+for (let k = 0; k < 4; k++) {
+  const a = (k + 0.5) * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+  PRA.push([0.05 * c, 0.57, 0.05 * s]);
+  PRB.push([(GR + 0.004) * c, GY + 0.045, (GR + 0.004) * s]);
+}
+let mat = 0;
+function sdf(x, y, z) {
+  const rho = Math.sqrt(x * x + y * y);
+  const sn = rho > 1e-6 ? y / rho : 0;
+  const rr = TUBE * (0.84 + 0.16 * (0.5 - 0.5 * sn));      // slimmer under the stone
+  const q1 = rho - R_BAND, q2 = z / 1.35;                    // slightly flat band
+  let d = (Math.sqrt(q1 * q1 + q2 * q2) - rr) * 0.85;
+  mat = 0;
+  if (y > 0.48 && x * x + z * z < 0.3) {
+    for (let k = 0; k < 4; k++) {
+      const A = PRA[k], B = PRB[k];
+      const bx = B[0] - A[0], by = B[1] - A[1], bz = B[2] - A[2];
+      const px = x - A[0], py = y - A[1], pz = z - A[2];
+      const h = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz));
+      const ex = px - bx * h, ey = py - by * h, ez = pz - bz * h;
+      const dc = Math.sqrt(ex * ex + ey * ey + ez * ez) - PR_R;
+      if (dc < d) { d = dc; mat = 1; }
+    }
+  }
+  return d;
+}
+
+// the stone: a convex solid described by planes  n·p <= d
+const PN = [], PD = [];
+function plane(nx, ny, nz, px, py, pz) {
+  const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+  PN.push(nx, ny, nz); PD.push(nx * px + ny * py + nz * pz);
+}
+(function buildStone() {
+  const GRa = GR * Math.cos(Math.PI / 16);
+  plane(0, 1, 0, 0, TY, 0);                                                    // table
+  for (let k = 0; k < 16; k++) { const a = k * TAU / 16;                        // girdle
+    plane(Math.cos(a), 0, Math.sin(a), GRa * Math.cos(a), 0, GRa * Math.sin(a)); }
+  const s34 = Math.sin(34 * Math.PI / 180), c34 = Math.cos(34 * Math.PI / 180);
+  for (let k = 0; k < 8; k++) { const a = k * TAU / 8, ca = Math.cos(a), sa = Math.sin(a);   // crown / bezel
+    plane(ca * s34, c34, sa * s34, GRa * ca, GY + 0.008, GRa * sa); }
+  const s24 = Math.sin(24 * Math.PI / 180), c24 = Math.cos(24 * Math.PI / 180);
+  for (let k = 0; k < 8; k++) { const a = (k + 0.5) * TAU / 8, ca = Math.cos(a), sa = Math.sin(a);   // star facets
+    plane(ca * s24, c24, sa * s24, 0.138 * ca, TY, 0.138 * sa); }
+  const s41 = Math.sin(41 * Math.PI / 180), c41 = Math.cos(41 * Math.PI / 180);
+  const s42 = Math.sin(42.4 * Math.PI / 180), c42 = Math.cos(42.4 * Math.PI / 180);
+  for (let k = 0; k < 8; k++) { const a = k * TAU / 8, ca = Math.cos(a), sa = Math.sin(a);           // pavilion
+    plane(ca * s41, -c41, sa * s41, 0, CY, 0); }
+  for (let k = 0; k < 8; k++) { const a = (k + 0.5) * TAU / 8, ca = Math.cos(a), sa = Math.sin(a);
+    plane(ca * s42, -c42, sa * s42, 0, CY + 0.003, 0); }
+})();
+const NP = PD.length;
+const PNf = new Float64Array(PN), PDf = new Float64Array(PD);
+
+/* ---------------------- the studio (light around) --------------------- */
+const LIGHTS = [
+  { d: [-0.55, 0.75, 0.45], c: [1.00, 0.97, 0.92], s: 0.90,  i: 3.2 },  // big soft box, upper left
+  { d: [ 0.72, 0.45, 0.55], c: [0.84, 0.92, 1.00], s: 0.93,  i: 2.6 },  // cool fill, right
+  { d: [ 0.00, 1.00, 0.15], c: [1.00, 1.00, 1.00], s: 0.955, i: 2.6 },  // overhead
+  { d: [ 0.05, 0.22, 1.00], c: [1.00, 0.92, 0.82], s: 0.97,  i: 1.8 },  // behind the viewer
+  { d: [-0.95, 0.15,-0.20], c: [1.00, 0.78, 0.55], s: 0.985, i: 2.4 },  // warm rim
+  { d: [ 0.95, 0.20,-0.30], c: [0.66, 0.80, 1.00], s: 0.985, i: 2.4 },  // cool rim
+  { d: [ 1.00, 0.45, 0.20], c: [1.00, 0.86, 0.58], s: 0.992, i: 5.0 },  // travelling light
+  { d: [-0.3,  0.55, 0.85], c: [1.00, 1.00, 1.00], s: 0.996, i: 5.5 },  // pinpoint
+].map(L => { const l = Math.hypot(...L.d); return { x: L.d[0] / l, y: L.d[1] / l, z: L.d[2] / l, c: L.c, s: L.s, i: L.i }; });
+let er = 0, eg = 0, eb = 0;
+function env(dx, dy, dz, soft) {
+  let r = 0.05, g = 0.052, b = 0.068;
+  if (dy > 0) { r += 0.30 * dy; g += 0.31 * dy; b += 0.38 * dy; }
+  else { const k = -dy * 0.05; r += k; g += k * 0.8; b += k * 0.6; }
+  const w = 0.008 + soft * 0.30;
+  for (let n = 0; n < LIGHTS.length; n++) {
+    const L = LIGHTS[n];
+    const d = L.x * dx + L.y * dy + L.z * dz;
+    const lo = L.s - w;
+    if (d > lo) {
+      let a = (d - lo) / (Math.min(1, L.s + 0.003) - lo); a = a > 1 ? 1 : a; a = a * a * (3 - 2 * a);
+      const k = a * L.i / (1 + soft * 3);
+      r += L.c[0] * k; g += L.c[1] * k; b += L.c[2] * k;
+    }
+  }
+  er = r; eg = g; eb = b;
+}
+function moveLights(t) {
+  const L = LIGHTS[6], a = t * 0.62;
+  const x = Math.cos(a) * 0.95, y = 0.42 + 0.22 * Math.sin(t * 0.37), z = Math.sin(a) * 0.95 + 0.15;
+  const l = Math.hypot(x, y, z); L.x = x / l; L.y = y / l; L.z = z / l;
+  const P = LIGHTS[7], b = -t * 0.41 + 1.3;
+  const px = Math.cos(b) * 0.7 - 0.2, py = 0.6, pz = Math.sin(b) * 0.7 + 0.5, pl = Math.hypot(px, py, pz);
+  P.x = px / pl; P.y = py / pl; P.z = pz / pl;
+}
+
+/* -------------------------------- ray ---------------------------------- */
+const BC = [0, 0.14, 0], BR = 1.0;     // bounding sphere of the ring
+let hKind = -1, hT = 0, hNx = 0, hNy = 0, hNz = 0, hPx = 0, hPy = 0, hPz = 0, hPlane = -1;
+function trace(ox, oy, oz, dx, dy, dz) {
+  const cx = ox - BC[0], cy = oy - BC[1], cz = oz - BC[2];
+  const b = cx * dx + cy * dy + cz * dz, c = cx * cx + cy * cy + cz * cz - BR * BR;
+  let disc = b * b - c;
+  if (disc < 0) return hKind = -1;
+  disc = Math.sqrt(disc);
+  let t0 = -b - disc; const t1 = -b + disc;
+  if (t1 < 0) return hKind = -1;
+  if (t0 < 0) t0 = 0;
+  let t = t0, tm = Infinity, mk = 0;
+  for (let n = 0; n < 84; n++) {
+    const d = sdf(ox + dx * t, oy + dy * t, oz + dz * t);
+    if (d < 0.0012) { tm = t; mk = mat; break; }
+    t += d; if (t > t1) break;
+  }
+  let tg = Infinity, gi = -1;
+  {
+    let tn = -Infinity, tf = Infinity, ni = -1;
+    for (let k = 0; k < NP; k++) {
+      const nx = PNf[k * 3], ny = PNf[k * 3 + 1], nz = PNf[k * 3 + 2];
+      const den = nx * dx + ny * dy + nz * dz, num = PDf[k] - (nx * ox + ny * oy + nz * oz);
+      if (den < 0) { const tt = num / den; if (tt > tn) { tn = tt; ni = k; } }
+      else if (den > 0) { const tt = num / den; if (tt < tf) tf = tt; }
+      else if (num < 0) { tn = Infinity; break; }
+      if (tn > tf) break;
+    }
+    if (tn < tf && tn > 0) { tg = tn; gi = ni; }
+  }
+  if (tg < tm) {
+    hKind = 2; hT = tg; hPlane = gi;
+    hNx = PNf[gi * 3]; hNy = PNf[gi * 3 + 1]; hNz = PNf[gi * 3 + 2];
+    hPx = ox + dx * tg; hPy = oy + dy * tg; hPz = oz + dz * tg;
+    return 2;
+  }
+  if (tm < Infinity) {
+    const x = ox + dx * tm, y = oy + dy * tm, z = oz + dz * tm, e = 0.0015;
+    let nx = sdf(x + e, y, z) - sdf(x - e, y, z), ny = sdf(x, y + e, z) - sdf(x, y - e, z), nz = sdf(x, y, z + e) - sdf(x, y, z - e);
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    hKind = mk; hT = tm; hNx = nx / l; hNy = ny / l; hNz = nz / l; hPx = x; hPy = y; hPz = z; hPlane = -1;
+    return mk;
+  }
+  return hKind = -1;
+}
+
+/* ------------------------------- shading ------------------------------- */
+let sr = 0, sg = 0, sb = 0;
+function shadeMetal(kind, nxo, nyo, nzo, rdx, rdy, rdz, cT, sT) {
+  const nx = cT * nxo + sT * nzo, ny = nyo, nz = -sT * nxo + cT * nzo;     // to world
+  let ndv = -(nx * rdx + ny * rdy + nz * rdz); if (ndv < 0) ndv = -ndv;
+  const rx = rdx + 2 * ndv * nx, ry = rdy + 2 * ndv * ny, rz = rdz + 2 * ndv * nz;
+  env(rx, ry, rz, 0.55); const a1 = er, a2 = eg, a3 = eb;
+  env(rx, ry, rz, 0.07);
+  const fres = 0.60 + 0.40 * Math.pow(1 - ndv, 4);
+  const k1 = 0.95, k2 = 0.7;
+  const diff = Math.max(0, nx * LIGHTS[0].x + ny * LIGHTS[0].y + nz * LIGHTS[0].z) * 0.34 + Math.max(0, nx * LIGHTS[1].x + ny * LIGHTS[1].y + nz * LIGHTS[1].z) * 0.2 + 0.07;
+  const tr = kind === 1 ? 1.0 : 0.93, tg = kind === 1 ? 0.95 : 0.95, tb = kind === 1 ? 0.88 : 1.0;   // platinum band, champagne prongs
+  sr = tr * ((a1 * k1 + er * k2) * fres + diff);
+  sg = tg * ((a2 * k1 + eg * k2) * fres + diff);
+  sb = tb * ((a3 * k1 + eb * k2) * fres + diff);
+}
+const IOR = [2.39, 2.42, 2.46];
+function gemShade(ox, oy, oz, dx, dy, dz, tE, pi, cT, sT) {
+  const nx = PNf[pi * 3], ny = PNf[pi * 3 + 1], nz = PNf[pi * 3 + 2];
+  const px = ox + dx * tE, py = oy + dy * tE, pz = oz + dz * tE;
+  const dn = dx * nx + dy * ny + dz * nz;                                    // < 0
+  let rx = dx - 2 * dn * nx, ry = dy - 2 * dn * ny, rz = dz - 2 * dn * nz;
+  env(cT * rx + sT * rz, ry, -sT * rx + cT * rz, 0);
+  const fr = 0.07 + 0.55 * Math.pow(1 + dn, 5);
+  let R = er * fr, G = eg * fr, B = eb * fr;
+  const out = [0, 0, 0];
+  for (let ch = 0; ch < 3; ch++) {
+    const eta = 1 / IOR[ch], cosi = -dn, kk0 = 1 - eta * eta * (1 - cosi * cosi), f0 = eta * cosi - Math.sqrt(kk0);
+    let ax = eta * dx + f0 * nx, ay = eta * dy + f0 * ny, az = eta * dz + f0 * nz;
+    let qx = px, qy = py, qz = pz, att = 1, v = 0.02;
+    for (let bnc = 0; bnc < 7; bnc++) {
+      let te = 1e9, ei = -1;
+      for (let k = 0; k < NP; k++) {
+        const mx = PNf[k * 3], my = PNf[k * 3 + 1], mz = PNf[k * 3 + 2];
+        const den = mx * ax + my * ay + mz * az;
+        if (den > 1e-7) { const tt = (PDf[k] - (mx * qx + my * qy + mz * qz)) / den; if (tt > 1e-6 && tt < te) { te = tt; ei = k; } }
+      }
+      if (ei < 0) break;
+      qx += ax * te; qy += ay * te; qz += az * te;
+      const mx = PNf[ei * 3], my = PNf[ei * 3 + 1], mz = PNf[ei * 3 + 2];
+      const c = ax * mx + ay * my + az * mz, e2 = IOR[ch];
+      const kk = 1 - e2 * e2 * (1 - c * c);
+      if (kk >= 0) {
+        const f2 = e2 * c - Math.sqrt(kk);
+        const ox2 = e2 * ax - f2 * mx, oy2 = e2 * ay - f2 * my, oz2 = e2 * az - f2 * mz;
+        env(cT * ox2 + sT * oz2, oy2, -sT * ox2 + cT * oz2, 0);
+        v = (ch === 0 ? er : ch === 1 ? eg : eb) * att;
+        break;
+      }
+      ax -= 2 * c * mx; ay -= 2 * c * my; az -= 2 * c * mz; att *= 0.93;
+    }
+    out[ch] = v;
+  }
+  const wh = (out[0] + out[1] + out[2]) * 0.3;
+  sr = R + out[0] * 2.6 + wh + 0.11; sg = G + out[1] * 2.6 + wh + 0.12; sb = B + out[2] * 2.6 + wh + 0.15;
+}
+
+/* ------------------- order in which the light draws the ring ------------------- */
+function drawOrder(kind, x, y) {
+  if (kind === 0) { let a = Math.atan2(y, x) + Math.PI / 2; a = Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) / Math.PI; return a * 0.60; }
+  if (kind === 1) return 0.60 + clamp((y - 0.57) / 0.30) * 0.12;
+  return 0.72 + clamp((y - CY) / (TY - CY)) * 0.26;
+}
+function headAt(t) {
+  const u = clamp((t - T_DRAW0) / (T_DRAW1 - T_DRAW0));
+  return (u * u * (3 - 2 * u) * 0.3 + u * 0.7) * 1.1 - 0.05 + Math.max(0, t - T_DRAW1) * 0.6;
+}
+
+/* ------------------------------ glyphs ----------------------------- */
+const RAMP = " .'`^\",:;Il!i><~+_-?][}{1)(|/\\tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$".split('');
+const SCRAMBLE = "01<>/\\|{}[]()+=*#%&$@;:onxvuc".split('');
+const MONO = '"SF Mono","JetBrains Mono",Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace';
+
+/* --------------------------- canvas / grid --------------------------- */
+const stage = document.getElementById('stage'), ctx = stage.getContext('2d');
+const art = document.createElement('canvas'), actx = art.getContext('2d');
+const g1 = document.createElement('canvas'), g1c = g1.getContext('2d');
+const g2 = document.createElement('canvas'), g2c = g2.getContext('2d');
+const g3 = document.createElement('canvas'), g3c = g3.getContext('2d');
+let W, H, DPR, cw, ch, cols, rows, tanHalf, bgGrad, N;
+let dist, kindB, lumB, colR, colG, colB, chrB, edgeId, orderB, depthP;
+let bb = { i0: 0, i1: 0, j0: 0, j1: 0 };
+
+const EYE = [0, 1.3, 4.7], TGT = [0, 0.09, 0];
+const FWD = [0, 0, 0], RIGHT = [0, 0, 0], UP = [0, 0, 0];
+let CAMD = 1;
+(function camera() {
+  let f = [TGT[0] - EYE[0], TGT[1] - EYE[1], TGT[2] - EYE[2]]; CAMD = Math.hypot(...f);
+  f = f.map(v => v / CAMD); FWD[0] = f[0]; FWD[1] = f[1]; FWD[2] = f[2];
+  let r = [f[1] * 0 - f[2] * 1, f[2] * 0 - f[0] * 0, f[0] * 1 - f[1] * 0]; // fwd x (0,1,0)
+  r = [-f[2], 0, f[0]]; const rl = Math.hypot(...r); RIGHT[0] = r[0] / rl; RIGHT[1] = 0; RIGHT[2] = r[2] / rl;
+  UP[0] = RIGHT[1] * f[2] - RIGHT[2] * f[1]; UP[1] = RIGHT[2] * f[0] - RIGHT[0] * f[2]; UP[2] = RIGHT[0] * f[1] - RIGHT[1] * f[0];
+})();
+
+function resize() {
+  const vw = innerWidth, vh = innerHeight;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.round(vw * DPR); H = Math.round(vh * DPR);
+  stage.width = art.width = W; stage.height = art.height = H;
+  g1.width = Math.max(2, W >> 1); g1.height = Math.max(2, H >> 1);
+  g2.width = Math.max(2, W >> 2); g2.height = Math.max(2, H >> 2);
+  g3.width = Math.max(2, W >> 3); g3.height = Math.max(2, H >> 3);
+  const base = Math.min(vh, vw * 1.15);
+  ch = Math.round(clamp(base / 80, 7, 14) * DPR); cw = Math.round(ch * 0.56);
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / ch); N = cols * rows;
+  dist = new Float32Array(N); kindB = new Int8Array(N); lumB = new Float32Array(N);
+  colR = new Float32Array(N); colG = new Float32Array(N); colB = new Float32Array(N);
+  chrB = new Int16Array(N); edgeId = new Int32Array(N); orderB = new Float32Array(N); depthP = new Float32Array(N);
+  const aspect = vw / vh;
+  const ty = Math.max(1.32, 1.4 / aspect);
+  tanHalf = ty / CAMD;
+  bgGrad = ctx.createRadialGradient(W / 2, H * 0.52, 0, W / 2, H * 0.52, Math.max(W, H) * 0.7);
+  bgGrad.addColorStop(0, '#0e0d16'); bgGrad.addColorStop(0.55, '#07070b'); bgGrad.addColorStop(1, '#030305');
+  // cell rectangle that contains the ring
+  const c0 = proj(BC[0], BC[1], BC[2]);
+  const rpx = BR / (tanHalf * CAMD) * (H / 2);
+  bb.i0 = Math.max(0, Math.floor(c0.x - rpx / cw - 2)); bb.i1 = Math.min(cols - 1, Math.ceil(c0.x + rpx / cw + 2));
+  bb.j0 = Math.max(0, Math.floor(c0.y - rpx / ch - 2)); bb.j1 = Math.min(rows - 1, Math.ceil(c0.y + rpx / ch + 2));
+  actx.clearRect(0, 0, W, H); actx.fillStyle = '#000'; actx.fillRect(0, 0, W, H);
+  initStars();
+}
+// world -> cell coordinates
+const PR = { x: 0, y: 0, z: 0 };
+function proj(x, y, z) {
+  const rx = x - EYE[0], ry = y - EYE[1], rz = z - EYE[2];
+  const zc = rx * FWD[0] + ry * FWD[1] + rz * FWD[2];
+  const xc = rx * RIGHT[0] + ry * RIGHT[1] + rz * RIGHT[2];
+  const yc = rx * UP[0] + ry * UP[1] + rz * UP[2];
+  const k = (H / 2) / tanHalf / Math.max(zc, 0.05);
+  PR.x = (W / 2 + xc * k) / cw; PR.y = (H / 2 - yc * k) / ch; PR.z = Math.sqrt(rx * rx + ry * ry + rz * rz);
+  return PR;
+}
+
+/* ------------------------------ particles ------------------------------ */
+const FY = -0.645;                                  // floor
+let stars = [];
+function initStars() {
+  const r = rng(7); stars = [];
+  for (let i = 0; i < 150; i++) stars.push({ x: r() * cols, y: r() * rows * 0.92, p: r() * TAU, s: 0.4 + r() * 1.6, b: 0.25 + r() * 0.75 });
+}
+const SPARKS = []; const MAXSPK = 900;
+const DUST = (() => { const r = rng(21), a = []; for (let i = 0; i < 300; i++) a.push({ a: r() * TAU, rad: 0.85 + r() * 1.25, y: r() * 2.6, w: 0.12 + r() * 0.35, ph: r() * TAU, sp: 1 + r() * 3 }); return a; })();
+const HALO = (() => { const r = rng(33), a = []; for (let o = 0; o < 2; o++) for (let i = 0; i < 260; i++) a.push({ o, u: r(), j: r() }); return a; })();
+
+function plot(i, j, c, R, G, B, l, z, force) {
+  if (i < 0 || j < 0 || i >= cols || j >= rows) return;
+  const id = j * cols + i;
+  if (!force && kindB[id] >= 0 && dist[id] < z) return;       // hidden by the ring
+  if (!force && chrB[id] > 0 && lumB[id] > l && kindB[id] < 0) return;
+  chrB[id] = c; colR[id] = R; colG[id] = G; colB[id] = B; lumB[id] = l;
+}
+const ci = (ch_) => RAMP.indexOf(ch_);
+const C_STAR = ci('*'), C_PLUS = ci('+'), C_DOT = ci('.'), C_COL = ci(':'), C_H = ci('-'), C_V = ci('|'), C_S = ci('/'), C_B = ci('\\');
+
+/* -------------------------------- frame -------------------------------- */
+let theta = 0, omega = 0.2;
+const tips = [];
+function render(t, dt, frameNo) {
+  moveLights(t);
+  const head = headAt(t);
+  const cT = Math.cos(theta), sT = Math.sin(theta);
+  kindB.fill(-1); chrB.fill(0); lumB.fill(0); edgeId.fill(-1); dist.fill(1e9);
+  tips.length = 0;
+
+  const vscale = tanHalf / (H / 2);
+  // ----- ring pass
+  for (let j = bb.j0; j <= bb.j1; j++) {
+    const vy = -((j + 0.5) * ch - H / 2) * vscale;
+    for (let i = bb.i0; i <= bb.i1; i++) {
+      const vx = ((i + 0.5) * cw - W / 2) * vscale;
+      let dx = FWD[0] + RIGHT[0] * vx + UP[0] * vy, dy = FWD[1] + RIGHT[1] * vx + UP[1] * vy, dz = FWD[2] + RIGHT[2] * vx + UP[2] * vy;
+      const dl = Math.sqrt(dx * dx + dy * dy + dz * dz); dx /= dl; dy /= dl; dz /= dl;
+      // into object space
+      const ox = cT * EYE[0] - sT * EYE[2], oz = sT * EYE[0] + cT * EYE[2];
+      const ddx = cT * dx - sT * dz, ddz = sT * dx + cT * dz;
+      const k = trace(ox, EYE[1], oz, ddx, dy, ddz);
+      if (k < 0) continue;
+      const order = drawOrder(k, hPx, hPy), rel = head - order;
+      if (rel < 0.0) {
+        if (rel > -0.045) { /* just ahead of the light: faint ghost */
+          const id = j * cols + i;
+          if (hash(id * 7 + frameNo) < 0.16) { chrB[id] = 1 + (hash(id + frameNo * 3) * 6 | 0); colR[id] = 0.55; colG[id] = 0.5; colB[id] = 0.42; lumB[id] = 0.35; }
+        }
+        continue;
+      }
+      const id = j * cols + i;
+      kindB[id] = k; dist[id] = hT; orderB[id] = order;
+      if (k === 2) { edgeId[id] = 100 + hPlane; gemShade(ox, EYE[1], oz, ddx, dy, ddz, hT, hPlane, cT, sT); }
+      else { edgeId[id] = k; shadeMetal(k, hNx, hNy, hNz, dx, dy, dz, cT, sT); }
+      colR[id] = sr; colG[id] = sg; colB[id] = sb;
+      if (rel < 0.03) tips.push(id);
+    }
+  }
+  // ----- floor reflection (cells without ring)
+  const jf0 = Math.max(0, bb.j0 + ((bb.j1 - bb.j0) >> 1)), jf1 = Math.min(rows - 1, bb.j1 + 14);
+  const if0 = Math.max(0, bb.i0 - 16), if1 = Math.min(cols - 1, bb.i1 + 16);
+  const fadeIn = smooth(T_DRAW0 + 1.5, T_DRAW1 + 0.6, t);
+  if (fadeIn > 0) for (let j = jf0; j <= jf1; j++) {
+    const vy = -((j + 0.5) * ch - H / 2) * vscale;
+    for (let i = if0; i <= if1; i++) {
+      const id = j * cols + i; if (kindB[id] >= 0) continue;
+      const vx = ((i + 0.5) * cw - W / 2) * vscale;
+      let dx = FWD[0] + RIGHT[0] * vx + UP[0] * vy, dy = FWD[1] + RIGHT[1] * vx + UP[1] * vy, dz = FWD[2] + RIGHT[2] * vx + UP[2] * vy;
+      if (dy >= -1e-4) continue;
+      const dl = Math.sqrt(dx * dx + dy * dy + dz * dz); dx /= dl; dy /= dl; dz /= dl;
+      const tf = (FY - EYE[1]) / dy, fx = EYE[0] + dx * tf, fz = EYE[2] + dz * tf;
+      const rr = Math.sqrt(fx * fx + fz * fz); if (rr > 1.9) continue;
+      const fall = Math.exp(-rr * rr * 0.9);
+      const o2x = cT * fx - sT * fz, o2z = sT * fx + cT * fz, d2x = cT * dx - sT * dz, d2z = sT * dx + cT * dz;
+      const k = trace(o2x, FY, o2z, d2x, -dy, d2z);
+      let L = 0.02 * fall, R = 0.5, G = 0.45, B = 0.4;
+      if (k >= 0 && head - drawOrder(k, hPx, hPy) > 0) {
+        if (k === 2) gemShade(o2x, FY, o2z, d2x, -dy, d2z, hT, hPlane, cT, sT); else shadeMetal(k, hNx, hNy, hNz, dx, -dy, dz, cT, sT);
+        const m = 0.33 * fall; R = sr * m; G = sg * m; B = sb * m; L = Math.max(R, G, B);
+      } else continue;
+      L *= fadeIn; if (L < 0.025) continue;
+      const lv = clamp(1 - Math.exp(-L * 3));
+      const idx = Math.min(RAMP.length - 1, (lv * 22) | 0);
+      if (idx < 1) continue;
+      chrB[id] = idx; colR[id] = R * fadeIn; colG[id] = G * fadeIn; colB[id] = B * fadeIn; lumB[id] = lv;
+    }
+  }
+
+  // ----- turn colour into letters, outlines for silhouettes and facet edges
+  for (let j = bb.j0; j <= bb.j1; j++) for (let i = bb.i0; i <= bb.i1; i++) {
+    const id = j * cols + i; if (kindB[id] < 0) continue;
+    const k = kindB[id];
+    let r = colR[id], g = colG[id], b = colB[id];
+    let L = 0.3 * r + 0.59 * g + 0.11 * b;
+    r = 1 - Math.exp(-r * 1.4); g = 1 - Math.exp(-g * 1.4); b = 1 - Math.exp(-b * 1.4);
+    L = 1 - Math.exp(-L * 1.5);
+    let gx = 0, gy = 0, sil = false, fac = false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const ii = i + dx, jj = j + dy;
+      if (ii < 0 || jj < 0 || ii >= cols || jj >= rows) { gx += dx; gy += dy; sil = true; continue; }
+      const n = jj * cols + ii;
+      if (kindB[n] < 0 || (edgeId[n] < 100) !== (edgeId[id] < 100) && dist[n] > dist[id] + 0.03 || dist[n] > dist[id] + 0.16) { gx += dx; gy += dy; sil = true; }
+      else if (edgeId[id] >= 100 && edgeId[n] >= 100 && edgeId[n] < edgeId[id] && (dx === 0 || dy === 0)) { gx += dx; gy += dy; fac = true; }
+    }
+    let idx;
+    const rel = head - orderB[id];
+    if (sil || fac) {
+      const ax = Math.abs(gx), ay = Math.abs(gy);
+      idx = ax === 0 && ay === 0 ? C_PLUS : ax > 1.6 * ay ? C_V : ay > 1.6 * ax ? (gy > 0 ? ci('_') : C_H) : (gx * gy > 0 ? C_S : C_B);
+      if (sil) L = Math.max(L, 0.72); else { L = Math.max(L * 0.9, 0.35); }
+    } else {
+      if (k === 2) L = 0.26 + 0.74 * L;
+      const lv = Math.pow(clamp(L), 0.82);
+      idx = 1 + Math.min(RAMP.length - 2, (lv * (RAMP.length - 2)) | 0);
+      if (k === 2 && L > 0.78) idx = C_STAR;
+      // a little shimmer in the interior
+      if (hash(id * 13 + ((t * 5) | 0) * 31) < 0.04) idx = Math.max(1, idx - 6);
+    }
+    // letters settle shortly after the light passes
+    if (rel < 0.13) {
+      const p = 1 - rel / 0.13;
+      if (hash(id * 11 + frameNo * 17) < p * p) { idx = Math.max(1, ci(SCRAMBLE[(hash(id + frameNo * 5) * SCRAMBLE.length) | 0])); L = Math.max(L, 0.6); }
+      if (rel < 0.022) { r = g = b = 1; L = 1; idx = hash(id + frameNo) < 0.5 ? C_STAR : ci('8'); }
+    }
+    chrB[id] = idx;
+    const boost = 1.18;
+    colR[id] = clamp(r * boost); colG[id] = clamp(g * boost); colB[id] = clamp(b * boost);
+    lumB[id] = L;
+  }
+
+  // ----- star rays on the brightest facets
+  const spark = [];
+  for (let j = bb.j0; j <= bb.j1; j++) for (let i = bb.i0; i <= bb.i1; i++) {
+    const id = j * cols + i;
+    if (kindB[id] === 2 && lumB[id] > 0.80 && head > 0.9) spark.push([lumB[id] + hash(id) * 0.05, i, j]);
+  }
+  spark.sort((a, b) => b[0] - a[0]);
+  const picked = [];
+  for (const s of spark) {
+    if (picked.length >= 5) break;
+    if (picked.every(p => Math.hypot((p[1] - s[1]) * 0.6, p[2] - s[2]) > 5)) picked.push(s);
+  }
+  const rayIn = smooth(T_DRAW1 - 0.4, T_DRAW1 + 0.8, t);
+  picked.forEach((s, n) => {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 5.2 + n * 1.9), reach = Math.round((4 + 8 * pulse) * rayIn);
+    const warm = n % 2 === 0;
+    for (let d = 1; d <= reach; d++) {
+      const f = 1 - d / (reach + 1), c1 = warm ? 1 : 0.85, c2 = warm ? 0.93 : 0.95, c3 = warm ? 0.78 : 1;
+      for (const [dy, dx, c] of [[0, 2, C_H], [0, -2, C_H], [1, 0, C_V], [-1, 0, C_V]]) {
+        const ii = s[1] + dx * d, jj = s[2] + dy * d; if (ii < 0 || jj < 0 || ii >= cols || jj >= rows) continue;
+        const id = jj * cols + ii; if (lumB[id] < f * 0.85 || chrB[id] === 0) { chrB[id] = c; lumB[id] = f; colR[id] = c1 * f; colG[id] = c2 * f; colB[id] = c3 * f; if (kindB[id] < 0) kindB[id] = -1; }
+      }
+      if (d <= reach >> 1) for (const [dy, dx, c] of [[1, 1, C_B], [-1, -1, C_B], [1, -1, C_S], [-1, 1, C_S]]) {
+        const ii = s[1] + dx * d, jj = s[2] + dy * d; if (ii < 0 || jj < 0 || ii >= cols || jj >= rows) continue;
+        const id = jj * cols + ii; if (lumB[id] < f * 0.6 || chrB[id] === 0) { chrB[id] = c; lumB[id] = f * 0.7; colR[id] = c1 * f * 0.7; colG[id] = c2 * f * 0.7; colB[id] = c3 * f * 0.7; }
+      }
+    }
+    const id = s[2] * cols + s[1]; chrB[id] = C_STAR; colR[id] = colG[id] = colB[id] = 1; lumB[id] = 1;
+  });
+
+  // ----- ambient: stars, dust, halos, burst, sparks
+  const fx = Math.min(1, t / 2);
+  for (const s of stars) {
+    const tw = 0.5 + 0.5 * Math.sin(t * s.s + s.p); const l = s.b * tw * 0.55 * fx; if (l < 0.07) continue;
+    plot(s.x | 0, s.y | 0, tw > 0.85 ? C_PLUS : C_DOT, 0.7 * l + 0.1, 0.72 * l + 0.1, 0.9 * l + 0.1, l, 99);
+  }
+  const dustIn = smooth(2.0, 5.0, t);
+  if (dustIn > 0) for (const d of DUST) {
+    const a = d.a + t * d.w, y = ((d.y + t * 0.07) % 2.6) - 0.85, px = Math.cos(a) * d.rad, pz = Math.sin(a) * d.rad * 0.75;
+    const p = proj(px, y, pz); const tw = Math.pow(clamp(Math.sin(t * d.sp + d.ph) * 0.5 + 0.5), 3) * 0.8 + 0.2;
+    const l = tw * dustIn * 0.9;
+    plot(p.x | 0, p.y | 0, l > 0.7 ? C_STAR : l > 0.4 ? C_PLUS : C_DOT, 1 * l, 0.8 * l, 0.5 * l, l, p.z);
+  }
+  const hIn = smooth(T_DRAW1 + 0.4, T_DRAW1 + 2.2, t);
+  if (hIn > 0) for (const h of HALO) {
+    const a = h.u * TAU + t * (h.o ? -0.75 : 0.95), tilt = h.o ? -0.55 : 0.55;
+    const x = Math.cos(a) * 1.06, y = Math.sin(a) * 0.3, z = Math.sin(a) * 0.95;
+    const wx = x * Math.cos(tilt) - y * Math.sin(tilt), wy = x * Math.sin(tilt) + y * Math.cos(tilt) + 0.12;
+    const head2 = ((h.u * 31 + t * 0.9 * (h.o ? -1 : 1)) % 1 + 1) % 1;
+    const l = hIn * (0.15 + 0.85 * Math.pow(1 - head2, 3)) * (0.6 + 0.4 * Math.sin(t * 6 + h.j * TAU));
+    if (l < 0.1) continue;
+    const p = proj(wx, wy, z);
+    plot(p.x | 0, p.y | 0, l > 0.65 ? C_STAR : C_PLUS, 1 * l, 0.82 * l, 0.5 * l, l, p.z);
+  }
+  // expanding ring of light
+  const kb = t - T_BURST;
+  if (kb > 0 && kb < 2.6) {
+    const c0 = proj(0, 0.14, 0); const e = 1 - Math.exp(-kb * 1.9);
+    const rad = 0.55 + 3.0 * e, scY = (H / 2) / (tanHalf * CAMD) / ch, scX = (H / 2) / (tanHalf * CAMD) / cw;
+    const fade = Math.pow(clamp(1 - kb / 2.6), 1.4);
+    for (let n = 0; n < 420; n++) {
+      const a = (n / 420) * TAU + hash(n) * 0.02, jit = 1 + (hash(n * 3 + 1) - 0.5) * 0.05;
+      const x = c0.x + Math.cos(a) * rad * scX * jit, y = c0.y + Math.sin(a) * rad * scY * jit;
+      const w = hash(n * 5 + 2), l = fade * (0.55 + 0.45 * hash(n + frameNo));
+      const col = w < 0.2 ? [1, 0.7, 0.8] : w < 0.4 ? [0.65, 0.82, 1] : w < 0.55 ? [1, 0.9, 0.6] : [1, 1, 1];
+      plot(x | 0, y | 0, l > 0.6 ? C_STAR : C_PLUS, col[0] * l, col[1] * l, col[2] * l, l, 0, true);
+    }
+  }
+  // golden sparks thrown off the drawing light
+  if (t > T_DRAW0 && t < T_DRAW1 + 0.2 && !paused) {
+    const take = Math.min(tips.length, 5);
+    for (let n = 0; n < take; n++) {
+      if (SPARKS.length >= MAXSPK) break;
+      const id = tips[(Math.random() * tips.length) | 0], a = Math.random() * TAU, sp = 3 + Math.random() * 9;
+      SPARKS.push({ x: id % cols, y: (id / cols) | 0, vx: Math.cos(a) * sp * 1.7, vy: -Math.abs(Math.sin(a)) * sp * 0.9 - 2, life: 0.9 + Math.random() * 1.1, age: 0, g: Math.random() < 0.3 });
+    }
+  }
+  for (let n = SPARKS.length - 1; n >= 0; n--) {
+    const s = SPARKS[n];
+    if (!paused) { s.age += dt; s.vy += 24 * dt; s.x += s.vx * dt; s.y += s.vy * dt; }
+    if (s.age > s.life) { SPARKS.splice(n, 1); continue; }
+    const l = Math.pow(1 - s.age / s.life, 1.3) * (0.65 + 0.35 * Math.sin(s.age * 30 + n));
+    plot(s.x | 0, s.y | 0, l > 0.6 ? C_STAR : l > 0.3 ? C_PLUS : C_DOT, 1 * l, (s.g ? 0.95 : 0.78) * l, (s.g ? 0.9 : 0.4) * l, l, 0, true);
+  }
+}
+
+/* ------------------------------- drawing ------------------------------- */
+function paint() {
+  actx.globalCompositeOperation = 'source-over';
+  actx.fillStyle = 'rgba(0,0,0,0.40)'; actx.fillRect(0, 0, W, H);
+  actx.font = `${Math.round(ch * 0.94)}px ${MONO}`; actx.textAlign = 'center'; actx.textBaseline = 'middle';
+  const x0 = cw / 2, y0 = ch / 2 + ch * 0.04;
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const id = j * cols + i, c = chrB[id]; if (c === 0) continue;
+    const m = 255;
+    actx.fillStyle = `rgb(${(colR[id] * m) | 0},${(colG[id] * m) | 0},${(colB[id] * m) | 0})`;
+    actx.fillText(RAMP[c], x0 + i * cw, y0 + j * ch);
+  }
+}
+function compose() {
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(art, 0, 0);
+  g1c.drawImage(art, 0, 0, g1.width, g1.height);
+  g2c.drawImage(g1, 0, 0, g2.width, g2.height);
+  g3c.drawImage(g2, 0, 0, g3.width, g3.height);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.85; ctx.drawImage(g2, 0, 0, W, H);
+  ctx.globalAlpha = 0.95; ctx.drawImage(g3, 0, 0, W, H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ----------------------------- words (DOM) ----------------------------- */
+const elTitle = document.getElementById('title'), elLine = document.getElementById('line'), elNote = document.getElementById('note');
+const elHint = document.getElementById('hint');
+elTitle.textContent = CONFIG.title; document.title = CONFIG.title;
+if (!CONFIG.credit) document.getElementById('credit').style.display = 'none';
+let typed = -1, typeStart = 0;
+const lineChars = Array.from(CONFIG.line);
+function updateWords(t) {
+  elTitle.classList.toggle('on', t > 1.2);
+  if (t >= T_TEXT) {
+    const n = Math.min(lineChars.length, Math.floor((t - T_TEXT) / 0.16) + 1);
+    if (n !== typed) {
+      typed = n;
+      elLine.innerHTML = '';
+      elLine.append(document.createTextNode(lineChars.slice(0, n).join('')));
+      const c = document.createElement('span'); c.className = 'caret'; elLine.append(c);
+    }
+    elLine.classList.toggle('done', n >= lineChars.length && t > T_TEXT + lineChars.length * 0.16 + 1.8);
+    if (n >= lineChars.length && CONFIG.note) { elNote.textContent = CONFIG.note; elNote.classList.add('on'); }
+    elHint.classList.toggle('on', t > T_TEXT + 3 && t < T_TEXT + 12);
+  } else {
+    if (typed !== -1) { typed = -1; elLine.innerHTML = ''; elLine.classList.remove('done'); elNote.classList.remove('on'); }
+  }
+}
+
+/* --------------------------------- loop --------------------------------- */
+let t = 0, last = performance.now(), paused = false, frameNo = 0, acc = 0;
+let dragging = false, dragX = 0, flick = 0;
+function step(now) {
+  requestAnimationFrame(step);
+  let dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (paused) { updateWords(t); return; }
+  acc += dt; if (acc < 1 / 31) return;                 // ~30 fps
+  dt = acc; acc = 0;
+  t += dt; frameNo++;
+  const w = lerp(0.16, 0.5, smooth(T_DRAW1, T_DRAW1 + 3, t));
+  if (!dragging) { omega += (w - omega) * Math.min(1, dt * 2); theta += (omega + flick) * dt; flick *= Math.pow(0.04, dt); }
+  render(t, dt, frameNo); paint(); compose(); updateWords(t);
+}
+const lerp = (a, b, k) => a + (b - a) * k;
+
+/* ------------------------------ interaction ------------------------------ */
+function replay() { t = 0; theta = 0; omega = 0.16; SPARKS.length = 0; typed = -1; actx.fillStyle = '#000'; actx.fillRect(0, 0, W, H); elLine.innerHTML = ''; elNote.classList.remove('on'); elTitle.classList.remove('on'); paused = false; }
+function togglePause() { paused = !paused; document.getElementById('bPause').innerHTML = paused ? '&#9654;' : '&#10074;&#10074;'; last = performance.now(); }
+function fullscreen() { const d = document, e = d.documentElement; if (!d.fullscreenElement) (e.requestFullscreen || e.webkitRequestFullscreen || (() => {})).call(e); else (d.exitFullscreen || d.webkitExitFullscreen).call(d); }
+document.getElementById('bReplay').onclick = replay;
+document.getElementById('bPause').onclick = togglePause;
+document.getElementById('bFull').onclick = fullscreen;
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  else if (e.key === 'r' || e.key === 'R') replay();
+  else if (e.key === 'f' || e.key === 'F') fullscreen();
+});
+stage.addEventListener('pointerdown', e => { dragging = true; dragX = e.clientX; stage.classList.add('drag'); stage.setPointerCapture(e.pointerId); });
+stage.addEventListener('pointermove', e => {
+  document.body.classList.add('moved'); clearTimeout(stage._m); stage._m = setTimeout(() => document.body.classList.remove('moved'), 2800);
+  if (!dragging) return; const dx = e.clientX - dragX; dragX = e.clientX; theta += dx * 0.012; flick = dx * 0.5;
+});
+const endDrag = () => { dragging = false; stage.classList.remove('drag'); };
+stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag);
+addEventListener('resize', () => { resize(); if (paused) { render(t, 0, frameNo); paint(); compose(); } });
+document.addEventListener('visibilitychange', () => { last = performance.now(); });
+
+// handy for screenshots/testing:  ?t=9.5 jumps to a moment, ?still=1 freezes there
+if (QS.has('t')) { const T = parseFloat(QS.get('t')) || 0; resize(); for (let s = 0; s <= T; s += 1 / 30) { t = s; frameNo++; omega = lerp(0.16, 0.5, smooth(T_DRAW1, T_DRAW1 + 3, t)); theta += omega / 30; render(t, 1 / 30, frameNo); paint(); } compose(); updateWords(t); if (QS.get('still') === '1') paused = true; }
+else resize();
+requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>
